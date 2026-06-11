@@ -55,3 +55,85 @@ Switch to Pinecone when deploying the extension publicly.
 Data persists to disk automatically in `storage/chroma_data/`.
 
 ---
+
+## Decision 4 — One ChromaDB collection for all emails
+
+**Date:** Phase 1 (storage layer)
+
+**Decision:** Store all email chunks in a single ChromaDB collection called
+"emails", filtered by `thread_id` metadata when needed.
+
+**Alternatives considered:**
+- One collection per thread: rejected because ChromaDB has overhead per
+  collection and you would end up with hundreds of collections for a real
+  inbox, making cleanup and cross-thread search harder.
+
+**Reason:** A single collection with metadata filtering is simpler, faster,
+and scales well. ChromaDB's `where` clause makes per-thread filtering cheap.
+
+---
+
+## Decision 5 — Cosine similarity over euclidean distance
+
+**Date:** Phase 1 (storage layer)
+
+**Decision:** Configure the ChromaDB collection with `hnsw:space = cosine`.
+
+**Reason:** Cosine similarity measures the *angle* between two vectors, not
+their raw distance. For text embeddings this is better because a short email
+and a long email about the same topic will have similar angles but very
+different vector lengths — euclidean distance would penalise the longer one
+unfairly.
+
+---
+
+## Decision 6 — We provide our own embeddings (embedding_function=None)
+
+**Date:** Phase 1 (storage layer)
+
+**Decision:** Pass `embedding_function=None` to ChromaDB and generate
+embeddings ourselves in `ingestion/embedder.py`.
+
+**Reason:** Gives us full control over which embedding model we use.
+In development we use `sentence-transformers` (free, local). In production
+we can swap to OpenAI or Anthropic embeddings by changing one file without
+touching ChromaDB at all.
+
+---
+
+## Decision 4 — upsert() instead of add() in ChromaDB
+
+**Date:** Phase 1 (storage layer)
+
+**Decision:** Use ChromaDB's `upsert()` instead of `add()` for writing chunks.
+
+**Alternatives considered:**
+- `add()`: raises a hard error if you try to store a chunk_id that already
+  exists. That means re-ingesting an email (e.g. after editing the chunker)
+  would crash unless you deleted everything first.
+
+**Reason:** `upsert()` adds the chunk if it is new, and silently overwrites
+it if it already exists. Re-ingestion is always safe — run the pipeline as
+many times as you like.
+
+**Files:** `storage/chroma_store.py` — `add()` and `add_batch()` methods.
+
+---
+
+## Decision 5 — cosine similarity over L2 distance
+
+**Date:** Phase 1 (storage layer)
+
+**Decision:** Configure the ChromaDB collection to use cosine similarity
+(`hnsw:space = cosine`) instead of the default L2 (Euclidean) distance.
+
+**Alternatives considered:**
+- L2 (default): measures raw geometric distance between vectors. Penalises
+  longer texts simply because their vectors have larger magnitudes, even if
+  the meaning is identical.
+
+**Reason:** Cosine similarity measures the *angle* between vectors, not the
+length. A short email and a long email about the same topic score equally
+well. This is the standard choice for text embedding search.
+
+**Files:** `storage/chroma_store.py` — `__init__()` method.
