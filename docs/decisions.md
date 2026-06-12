@@ -273,3 +273,74 @@ as real email data is tested. Centralising parameters means one change flows
 through the whole pipeline without hunting for magic numbers.
 
 **Files:** `ingestion/chunker.py` — `ChunkerConfig`
+
+---
+
+## Decision 11 — sentence-transformers over OpenAI embeddings API
+
+**Date:** Phase 1 (ingestion)
+
+**Decision:** Use sentence-transformers (local model) for embeddings instead
+of calling the OpenAI or Anthropic embeddings API.
+
+**Alternatives considered:**
+- OpenAI text-embedding-ada-002: high quality but costs money per chunk,
+  requires internet on every ingest, adds latency.
+- Anthropic embeddings: not available as a standalone API.
+
+**Reason:** sentence-transformers runs entirely on your laptop — free, fast,
+offline, no API key needed. For email data (short-to-medium text) the quality
+difference vs a paid API is negligible. When deploying to production, you can
+swap to a hosted embedding model by changing EmbedderConfig.model_name.
+
+**Files:** `ingestion/embedder.py`
+
+---
+
+## Decision 12 — all-MiniLM-L6-v2 as default model
+
+**Date:** Phase 1 (ingestion)
+
+**Decision:** Use all-MiniLM-L6-v2 as the default embedding model.
+
+**Model comparison:**
+- all-MiniLM-L6-v2:   384 dims, 80MB,  256 tokens — best speed/quality for email
+- all-MiniLM-L12-v2:  384 dims, 120MB, 256 tokens — slightly better, 50% slower
+- all-mpnet-base-v2:  768 dims, 420MB, 384 tokens — best quality, 5x slower
+
+**Reason:** Emails are short (50–400 chars per chunk). The quality gap between
+L6 and mpnet is small for short text. L6 is 5x faster and 5x smaller — a
+better trade-off for a laptop-based learning project.
+
+**Files:** `ingestion/embedder.py` — DEFAULT_MODEL, MODEL_REGISTRY
+
+---
+
+## Decision 13 — lazy model loading
+
+**Date:** Phase 1 (ingestion)
+
+**Decision:** Load the sentence-transformers model on first use, not on import.
+
+**Reason:** Loading takes ~2 seconds. If the model loaded on import, every
+test file and every API server startup would wait 2 seconds even for tests
+that mock the embedder. Lazy loading means import is instant and only the
+first embed_chunks() / embed_query() call pays the load cost.
+
+**Files:** `ingestion/embedder.py` — `_ensure_model_loaded()`
+
+---
+
+## Decision 14 — numpy → plain Python floats conversion
+
+**Date:** Phase 1 (ingestion)
+
+**Decision:** Convert numpy array output from model.encode() to plain Python
+lists of floats before returning.
+
+**Reason:** ChromaDB expects plain Python lists. numpy arrays cause silent
+type errors in some versions. JSON serialisation (for the API layer later)
+also requires plain floats, not numpy.float32. Converting once here means
+no surprises anywhere downstream.
+
+**Files:** `ingestion/embedder.py` — `_encode_in_batches()`
