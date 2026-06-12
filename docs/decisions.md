@@ -344,3 +344,55 @@ also requires plain floats, not numpy.float32. Converting once here means
 no surprises anywhere downstream.
 
 **Files:** `ingestion/embedder.py` — `_encode_in_batches()`
+
+---
+
+## Decision 15 — pipeline detects full vs incremental automatically
+
+**Date:** Phase 1 (ingestion)
+
+**Decision:** `ingest_thread()` checks whether chunks already exist for the
+thread_id and automatically chooses full ingest or incremental update —
+the caller never needs to pass a flag.
+
+**Reason:** When the Chrome extension calls POST /ingest it shouldn't need
+to know whether this is a new thread or an update. The pipeline handles it.
+Simpler API surface, fewer bugs.
+
+**Files:** `ingestion/pipeline.py` — `ingest_parsed_thread()`
+
+---
+
+## Decision 16 — predict first chunk_id to detect new emails
+
+**Date:** Phase 1 (ingestion)
+
+**Decision:** Use `_predict_first_chunk_id()` (thread_id_e{pos:03d}_c000)
+to check whether an email was already ingested, without chunking it first.
+
+**Alternatives considered:**
+- Chunk everything then check which chunk_ids are new: wastes embedding
+  calls on emails we already have.
+- Store a separate list of processed email positions: extra state to manage.
+
+**Reason:** Every email's first chunk always has index c000. If that ID
+exists in the store, the email was already ingested — no need to re-chunk.
+Zero overhead, no extra storage.
+
+**Files:** `ingestion/pipeline.py` — `_predict_first_chunk_id()`
+
+---
+
+## Decision 17 — sort emails by date inside ingest_thread()
+
+**Date:** Phase 1 (ingestion)
+
+**Decision:** Sort ParsedEmail objects by date inside `ingest_thread()`
+before chunking and re-assign position values after sorting.
+
+**Reason:** For many-to-one threads (teacher → students), replies arrive
+out of order. Sorting ensures chunk positions reflect true chronological
+order so `get_thread_chunks()` returns the conversation in the right sequence.
+datetime.min used as fallback for emails with missing dates.
+
+**Files:** `ingestion/pipeline.py` — `ingest_thread()`
