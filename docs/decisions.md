@@ -137,3 +137,82 @@ length. A short email and a long email about the same topic score equally
 well. This is the standard choice for text embedding search.
 
 **Files:** `storage/chroma_store.py` — `__init__()` method.
+
+---
+
+## Decision 6 — stdlib email module over third-party parsers
+
+**Date:** Phase 1 (ingestion — parser)
+
+**Decision:** Use Python's built-in `email` stdlib with `policy.default`
+instead of third-party libraries like `mail-parser` or `flanker`.
+
+**Alternatives considered:**
+- `mail-parser`: extra pip dependency, wraps the same stdlib underneath.
+- `flanker` (Mailgun): powerful but unmaintained since 2019.
+
+**Reason:** Zero extra dependencies, ships with every Python installation,
+handles RFC 2822 correctly.  `policy.default` gives the modern API
+(`get_body()`, `get_content()`) which handles multipart and encoding cleanly.
+
+**Files:** `ingestion/parser.py`
+
+---
+
+## Decision 7 — strip quoted reply lines during parsing
+
+**Date:** Phase 1 (ingestion — parser)
+
+**Decision:** Remove lines starting with ">" (quoted prior messages) from
+each email body during parsing.
+
+**Alternatives considered:**
+- Keep quoted lines: they would be embedded twice in the vector store —
+  once as the original email chunk, once quoted inside the reply.
+  This inflates the index and confuses similarity search.
+
+**Reason:** In a thread we already store every email as its own chunk.
+Quoted text is pure duplication.  Removing it keeps chunks clean and
+search results accurate.
+
+**Files:** `ingestion/parser.py` — `_clean_body()` method.
+
+---
+
+## Decision 6 — stdlib email parser, no external library
+
+**Date:** Phase 1 (ingestion)
+
+**Decision:** Use Python's built-in `email` module with `policy.default`
+instead of an external library like `mail-parser` or `flanker`.
+
+**Alternatives considered:**
+- `mail-parser` (pip): handles more edge cases but adds a dependency.
+- `BeautifulSoup` for HTML: powerful but overkill — a small regex strip
+  handles the common cases cleanly.
+
+**Reason:** Python's modern email policy (introduced in 3.6) automatically
+decodes base64/quoted-printable headers, handles MIME multipart, and manages
+line endings. Zero extra dependencies for the most critical parsing work.
+
+**Files:** `ingestion/parser.py`
+
+---
+
+## Decision 7 — strip reply chains in parser, not chunker
+
+**Date:** Phase 1 (ingestion)
+
+**Decision:** Remove quoted reply content ("> wrote:" chains) inside
+`parser.py._clean_body()`, before the text reaches the chunker.
+
+**Alternatives considered:**
+- Strip in chunker: chunker would need to know about email-specific quote
+  formats, mixing two concerns in one file.
+- Keep quotes: each reply would embed the full history, causing duplicate
+  content and inflated similarity scores.
+
+**Reason:** The parser's job is to produce clean text. The chunker's job is
+to split clean text. One concern per file.
+
+**Files:** `ingestion/parser.py` — `_clean_body()`, `_QUOTE_PATTERNS`
