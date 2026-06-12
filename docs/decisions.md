@@ -216,3 +216,60 @@ line endings. Zero extra dependencies for the most critical parsing work.
 to split clean text. One concern per file.
 
 **Files:** `ingestion/parser.py` — `_clean_body()`, `_QUOTE_PATTERNS`
+
+---
+
+## Decision 8 — Hybrid chunking: paragraph-first, sentence-window fallback
+
+**Date:** Phase 1 (ingestion)
+
+**Decision:** Split emails on blank lines (paragraphs) first. Only apply a
+sliding sentence window when a paragraph exceeds max_chars (400).
+
+**Alternatives considered:**
+- One chunk per email: simple but one vector can't represent 5 topics well.
+  Retrieval returns the whole email for every query — too noisy.
+- Fixed character split: fast but cuts mid-sentence, destroying meaning.
+  "The deadline is Fri" / "day EOD" are useless chunks.
+- Sentence-window only: ignores the writer's own paragraph structure.
+
+**Reason:** Email writers group one idea per paragraph naturally. Respecting
+that structure produces semantically clean chunks without any ML.
+The sentence-window fallback handles edge cases (one giant paragraph) cleanly.
+
+**Files:** `ingestion/chunker.py` — `_split_into_segments()`, `_sentence_window()`
+
+---
+
+## Decision 9 — Metadata prefix in embedded text
+
+**Date:** Phase 1 (ingestion)
+
+**Decision:** Prepend "From: <name> | Subject: <subject> | " to the text
+that gets embedded, while storing the clean segment separately in `raw_text`.
+
+**Alternatives considered:**
+- Embed raw segment only: simpler, but "Please confirm by Friday" has no
+  context about who said it or what it's about in the vector space.
+
+**Reason:** The prefix biases the vector toward sender + topic identity.
+Queries like "What did Alice say about the report?" retrieve the right chunks
+even when the body text doesn't mention Alice's name.
+The raw_text field keeps the display text clean — users never see the prefix.
+
+**Files:** `ingestion/chunker.py` — `_build_embed_text()`, `_build_metadata()`
+
+---
+
+## Decision 10 — ChunkerConfig dataclass for tunable parameters
+
+**Date:** Phase 1 (ingestion)
+
+**Decision:** Store max_chars, min_chars, sentence_overlap, and
+include_metadata_prefix in a ChunkerConfig dataclass with sensible defaults.
+
+**Reason:** Chunk size directly affects retrieval quality and will need tuning
+as real email data is tested. Centralising parameters means one change flows
+through the whole pipeline without hunting for magic numbers.
+
+**Files:** `ingestion/chunker.py` — `ChunkerConfig`
