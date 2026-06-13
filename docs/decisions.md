@@ -445,3 +445,42 @@ raw = raw.replace('\r\n', '\n').replace('\r', '\n')
 ```
 
 **Files:** `ingestion/parser.py` — `parse_thread()`
+
+---
+
+## Decision 20 — RetrievalResult separates display from storage
+
+**Date:** Phase 2 (retrieval)
+
+**Decision:** Introduce a `RetrievalResult` dataclass that flattens chunk
+metadata into named fields, separate from the low-level `SearchResult`.
+
+**Alternatives considered:**
+- Use `SearchResult` directly everywhere: callers would need to know the
+  metadata dict key names, causing tight coupling to the storage schema.
+
+**Reason:** `RetrievalResult` gives the AI layer and API layer stable,
+named attributes (`.sender`, `.date`, `.text`). If the metadata schema
+changes in storage, only `_to_retrieval_result()` needs updating — nothing
+else breaks. Also adds `to_context_block()` so prompt construction lives
+next to the data it formats, not scattered through the AI layer.
+
+**Files:** `retrieval/retriever.py` — `RetrievalResult`, `_to_retrieval_result()`
+
+---
+
+## Decision 21 — same Embedder instance for query and chunk embedding
+
+**Date:** Phase 2 (retrieval)
+
+**Decision:** `Retriever.__init__()` creates its own `Embedder` instance
+using the same default config as the ingestion pipeline.
+
+**Reason:** Query vectors and chunk vectors MUST come from the same model.
+If you embed chunks with model A and queries with model B, the vectors live
+in different spaces — similarity scores are meaningless.
+Using the same `EmbedderConfig` defaults as `IngestionPipeline` guarantees
+this automatically. If you ever switch models, change the default in one
+place and both ingestion and retrieval update together.
+
+**Files:** `retrieval/retriever.py` — `__init__()`, `retrieve()`
