@@ -218,7 +218,7 @@ class ChromaStore(VectorStore):
         ]
 
         # Sort by chunk_index so the thread reads in the right order
-        chunks.sort(key=lambda c: c.metadata.get("chunk_index", 0))
+        chunks.sort(key=lambda c: (c.metadata.get("email_position", 0),c.metadata.get("chunk_index", 0)))
         return chunks
 
     # ------------------------------------------------------------------
