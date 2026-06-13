@@ -196,7 +196,7 @@ class Embedder:
             normalize_embeddings = self.config.normalize,
             show_progress_bar  = False,
         )
-        return list(vectors[0])
+        return [float(v) for v in vectors[0]]
 
     @property
     def embedding_dims(self) -> int:
