@@ -396,3 +396,52 @@ order so `get_thread_chunks()` returns the conversation in the right sequence.
 datetime.min used as fallback for emails with missing dates.
 
 **Files:** `ingestion/pipeline.py` — `ingest_thread()`
+
+---
+
+## Decision 18 — two-level sort in get_thread_chunks()
+
+**Date:** Phase 1 (testing)
+
+**Found during:** test_05_many_to_one_thread_ordering on Windows machine.
+
+**Bug:** `get_thread_chunks()` sorted chunks by `chunk_index` alone.
+When an email produced 2 chunks (chunk_index 0 and 1), the second chunk
+had chunk_index=1 which sorted after email_position=3 chunk_index=0,
+producing order [0, 1, 2, 3, 0] instead of [0, 0, 1, 2, 3].
+
+**Fix:** Sort by `(email_position, chunk_index)` as a tuple — email
+position is the primary sort key, chunk index is the tiebreaker within
+one email.
+
+```python
+# before
+chunks.sort(key=lambda c: c.metadata.get("chunk_index", 0))
+
+# after
+chunks.sort(key=lambda c: (
+    c.metadata.get("email_position", 0),
+    c.metadata.get("chunk_index", 0)
+))
+```
+
+**Files:** `storage/chroma_store.py` — `get_thread_chunks()`
+
+---
+
+## Decision 19 — Windows CRLF line ending normalisation
+
+**Date:** Phase 1 (testing)
+
+**Found during:** test_05 on Windows — thread_03.txt was parsed as 1 email
+instead of 4 because Windows saves files with \\r\\n line endings but the
+parser split on \\n only.
+
+**Fix:** Normalise line endings at the top of `parse_thread()` before
+splitting on `\nFrom:`.
+
+```python
+raw = raw.replace('\r\n', '\n').replace('\r', '\n')
+```
+
+**Files:** `ingestion/parser.py` — `parse_thread()`
