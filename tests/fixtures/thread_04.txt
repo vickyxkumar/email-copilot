@@ -1,0 +1,6 @@
+From: Newsletter <news@techdigest.com>
+To: user@example.com
+Subject: Your Weekly Tech Digest
+Date: Wed, 04 Jun 2025 08:00:00 +0000
+
+This week in tech: AI models continue advancing rapidly with several major releases. Cloud providers announced new pricing tiers. The EU passed new regulations on data privacy affecting all software companies operating in Europe.

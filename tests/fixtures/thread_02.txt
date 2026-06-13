@@ -1,0 +1,23 @@
+From: HR Team <hr@company.com>
+To: John Doe <john@example.com>
+Subject: Interview Invitation - Software Engineer Role
+Date: Tue, 03 Jun 2025 10:00:00 +0000
+
+Hi John,
+
+We would like to invite you for a technical interview on Friday June 13th at 2pm JST. The interview will be 90 minutes via Zoom. Please confirm your availability.
+
+Regards,
+HR Team
+
+From: John Doe <john@example.com>
+To: HR Team <hr@company.com>
+Subject: Re: Interview Invitation - Software Engineer Role
+Date: Tue, 03 Jun 2025 12:00:00 +0000
+
+Hi,
+
+Friday June 13th at 2pm JST works perfectly for me. Please send the Zoom link when available.
+
+Thanks,
+John

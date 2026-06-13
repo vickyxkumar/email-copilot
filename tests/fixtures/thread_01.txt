@@ -1,0 +1,33 @@
+From: Alice Smith <alice@example.com>
+To: Bob Jones <bob@example.com>
+Subject: Q3 Report Review
+Date: Mon, 02 Jun 2025 09:00:00 +0000
+
+Hi Bob,
+
+Can you review the Q3 report by Thursday? Sarah needs it finalized before the board meeting on Friday.
+
+Thanks,
+Alice
+
+From: Bob Jones <bob@example.com>
+To: Alice Smith <alice@example.com>, Sarah Lee <sarah@example.com>
+Subject: Re: Q3 Report Review
+Date: Mon, 02 Jun 2025 11:30:00 +0000
+
+Hi Alice,
+
+Sure, I will have my comments ready by Wednesday EOD. I noticed the revenue figures on page 4 look off — can Sarah double-check those numbers?
+
+Bob
+
+From: Sarah Lee <sarah@example.com>
+To: Bob Jones <bob@example.com>, Alice Smith <alice@example.com>
+Subject: Re: Q3 Report Review
+Date: Mon, 02 Jun 2025 14:00:00 +0000
+
+Hi both,
+
+Good catch Bob. The revenue figure should be $2.4M not $2.04M — I will push a corrected version tonight.
+
+Sarah

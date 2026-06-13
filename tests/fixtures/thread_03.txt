@@ -1,0 +1,43 @@
+From: Teacher <teacher@school.com>
+To: Class <class@school.com>
+Subject: Assignment Submission Confirmation
+Date: Mon, 02 Jun 2025 08:00:00 +0000
+
+Dear students,
+
+Please reply to this email to confirm that you have submitted your final assignment on the portal. The deadline was yesterday at midnight.
+
+I still have not received confirmations from everyone. If you have not submitted yet, please do so immediately and reply here.
+
+Ms Johnson
+
+From: Alice Student <alice@student.com>
+To: Teacher <teacher@school.com>
+Subject: Re: Assignment Submission Confirmation
+Date: Mon, 02 Jun 2025 09:15:00 +0000
+
+Hi Ms Johnson,
+
+I submitted my assignment yesterday at 10pm. My confirmation number is STU-4421.
+
+Alice
+
+From: Bob Student <bob@student.com>
+To: Teacher <teacher@school.com>
+Subject: Re: Assignment Submission Confirmation
+Date: Mon, 02 Jun 2025 10:30:00 +0000
+
+Hello,
+
+I have submitted. Confirmation number STU-4438. Sorry for the late reply.
+
+Bob
+
+From: Carol Student <carol@student.com>
+To: Teacher <teacher@school.com>
+Subject: Re: Assignment Submission Confirmation
+Date: Mon, 02 Jun 2025 08:45:00 +0000
+
+Ms Johnson, I submitted last night at 11:30pm. Confirmation number is STU-4429.
+
+Carol
