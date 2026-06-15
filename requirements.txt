@@ -1,6 +1,6 @@
 chromadb
 sentence-transformers
-anthropic
 python-dotenv
 fastapi
 uvicorn
+openai
