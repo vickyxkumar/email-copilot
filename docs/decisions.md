@@ -484,3 +484,74 @@ this automatically. If you ever switch models, change the default in one
 place and both ingestion and retrieval update together.
 
 **Files:** `retrieval/retriever.py` — `__init__()`, `retrieve()`
+
+---
+
+## Decision 22 — OpenAI SDK over Anthropic SDK
+
+**Date:** Phase 3 (AI layer)
+
+**Decision:** Use the OpenAI SDK (gpt-4o-mini) for all AI calls instead
+of the Anthropic SDK (Claude).
+
+**Reason:** User preference — wanted to use OpenAI. The Repository Pattern
+means this is a one-file decision. If the project switches to Anthropic
+later, only `ai/openai_client.py` changes. All prompts, analyzer, responder,
+retrieval, and ingestion code stays identical.
+
+**Files:** `ai/openai_client.py`
+
+---
+
+## Decision 23 — one API call for summary + action items
+
+**Date:** Phase 3 (AI layer)
+
+**Decision:** Use `analyze_full_prompt()` to get both summary and action
+items in a single API call rather than two separate calls.
+
+**Alternatives considered:**
+- Two calls (one for summary, one for actions): doubles latency and cost.
+  For a Chrome extension where the user is waiting, 2x latency is noticeable.
+
+**Reason:** A structured prompt asking for both with a clear `SUMMARY:` /
+`ACTION ITEMS:` format is reliable and fast. Simple string split on
+`ACTION ITEMS:` parses the response cleanly.
+
+**Files:** `ai/prompts.py` — `analyze_full_prompt()`
+           `ai/analyzer.py` — `_parse_analysis_response()`
+
+---
+
+## Decision 24 — different temperatures per feature
+
+**Date:** Phase 3 (AI layer)
+
+**Decision:** Summary / actions / Q&A use temperature 0.2.
+Draft reply uses temperature 0.5.
+
+**Reason:** Analysis and Q&A need factual, consistent output — low
+temperature keeps the model on-topic and prevents hallucination.
+Draft replies need natural, varied phrasing — slightly higher temperature
+prevents robotic-sounding output while staying grounded in the thread.
+
+**Files:** `ai/analyzer.py` — `_run_analysis()`
+           `ai/responder.py` — `_run_draft_reply()`, `_run_qa()`
+
+---
+
+## Decision 25 — never raise exceptions from AI methods
+
+**Date:** Phase 3 (AI layer)
+
+**Decision:** Every public method in analyzer.py and responder.py returns
+a result object with success=True/False rather than raising exceptions.
+
+**Reason:** The Chrome extension must never crash due to an OpenAI API
+failure (network error, rate limit, invalid key). Returning a failed result
+object lets the API layer (Phase 4) return a clean HTTP 503 response to
+the extension instead of an unhandled 500 error.
+
+**Files:** `ai/openai_client.py` — `chat()`
+           `ai/analyzer.py` — `_failed_result()`
+           `ai/responder.py` — `_failed_reply()`, `_failed_qa()`
