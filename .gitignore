@@ -3,3 +3,6 @@ storage/chroma_data/
 __pycache__/
 *.pyc
 .venv/
+token.json
+credentials.json
+gmail_history.json
