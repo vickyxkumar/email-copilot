@@ -555,3 +555,171 @@ the extension instead of an unhandled 500 error.
 **Files:** `ai/openai_client.py` — `chat()`
            `ai/analyzer.py` — `_failed_result()`
            `ai/responder.py` — `_failed_reply()`, `_failed_qa()`
+
+---
+
+## Decision 26 — Gmail push notifications over polling
+
+**Date:** Phase 4 (Gmail integration)
+
+**Decision:** Use Gmail's `watch()` API with Google Cloud Pub/Sub push
+notifications instead of polling the Gmail API on a timer.
+
+**Alternatives considered:**
+- Poll every N seconds with `messages.list()`: wastes API quota checking
+  for changes that usually aren't there, and introduces up to N seconds
+  of latency before a new email is detected.
+
+**Reason:** Push notifications arrive within seconds of a new email,
+cost zero API calls when nothing happens, and scale naturally — Gmail
+does the watching, our server just reacts.
+
+**Files:** `gmail/gmail_auth.py` — `setup_gmail_watch()`
+           `gmail/gmail_webhook.py`
+
+---
+
+## Decision 27 — historyId as the incremental sync cursor
+
+**Date:** Phase 4 (Gmail integration)
+
+**Decision:** Use Gmail's `historyId` (a strictly increasing cursor in
+Gmail's event log) to fetch exactly what changed since the last successful
+sync, via `history.list(startHistoryId=...)`.
+
+**Reason:** A Pub/Sub notification only tells you "something changed" plus
+the new historyId — not what changed. `history.list()` returns every event
+between the last saved id and now in one call, so even hours of downtime
+catch up correctly without missing or duplicating emails.
+
+**Files:** `gmail/gmail_client.py` — `get_new_messages()`
+           `gmail/history_store.py`
+
+---
+
+## Decision 28 — save historyId only after successful ingestion
+
+**Date:** Phase 4 (Gmail integration)
+
+**Decision:** `HistoryStore.set_history_id()` is called at the END of
+`_process_new_messages()`, after every thread has been normalized and
+ingested — never before.
+
+**Reason:** If the server crashes mid-ingestion, the old historyId is
+still on disk. The next webhook call re-fetches the same range and
+re-ingests. Because `ChromaStore.add()` uses `upsert()` (Decision 4),
+re-ingesting is always safe — no duplicate chunks, no data loss.
+
+**Files:** `gmail/gmail_webhook.py` — `_process_new_messages()`
+
+---
+
+## Decision 29 — deduplicate webhook events by thread_id
+
+**Date:** Phase 4 (Gmail integration)
+
+**Decision:** Before normalizing and ingesting, the webhook collapses
+multiple history events that share the same `thread_id` into one.
+
+**Reason:** A burst of replies to one thread produces one history event
+per message, but `normalize_thread()` always fetches the full thread
+anyway. Processing the same thread 3 times for 3 replies would triple
+the embedding cost for no benefit — one ingest captures all of them.
+
+**Files:** `gmail/gmail_webhook.py` — `_process_new_messages()`
+
+---
+
+## Decision 30 — background task for webhook response
+
+**Date:** Phase 4 (Gmail integration)
+
+**Decision:** The `/gmail/webhook` endpoint returns HTTP 200 immediately
+and performs ingestion in a FastAPI `BackgroundTask`.
+
+**Alternatives considered:**
+- Ingest synchronously before responding: risks exceeding Pub/Sub's
+  10-second response window on large threads, causing Google to retry
+  the same notification.
+
+**Reason:** Pub/Sub requires a fast 200 response. Decoupling the response
+from the actual ingestion work guarantees we never time out, regardless
+of thread size or embedding latency.
+
+**Files:** `gmail/gmail_webhook.py` — `gmail_webhook()`
+
+---
+
+## Decision 31 — always return HTTP 200 from the webhook
+
+**Date:** Phase 4 (Gmail integration)
+
+**Decision:** Every code path in `/gmail/webhook` — malformed JSON,
+invalid token, decode failure, or processing error — returns HTTP 200.
+Errors are logged server-side, never surfaced as a non-2xx response.
+
+**Reason:** Pub/Sub treats any non-2xx response as a delivery failure and
+retries indefinitely. A permanently malformed message (e.g. from a
+misconfigured subscription) would retry forever and spam the logs.
+Returning 200 with an internal error log breaks that retry loop while
+still preserving visibility into the failure.
+
+**Files:** `gmail/gmail_webhook.py` — `gmail_webhook()`
+
+---
+
+## Decision 32 — singleton dependencies via lru_cache
+
+**Date:** Phase 4 (API layer)
+
+**Decision:** Every shared resource (ChromaStore, IngestionPipeline,
+Retriever, Ranker, EmailAnalyzer, EmailResponder, GmailClient,
+HistoryStore) is created via a `@lru_cache(maxsize=None)` function and
+injected into routes through FastAPI's `Depends()`.
+
+**Alternatives considered:**
+- Create instances per-request inside each route: would open a new
+  ChromaDB connection on every API call, causing file-lock conflicts
+  and reloading the embedding model repeatedly.
+
+**Reason:** `lru_cache` is the simplest correct singleton pattern in
+Python — each function runs exactly once, every subsequent call returns
+the cached object. Combined with FastAPI's dependency injection, routes
+stay decoupled from how instances are constructed.
+
+**Files:** `api/dependencies.py`
+
+---
+
+## Decision 33 — warm singletons during FastAPI lifespan startup
+
+**Date:** Phase 4 (API layer)
+
+**Decision:** Every `get_*()` dependency function is called once inside
+the `lifespan()` startup block, before the server accepts requests.
+
+**Reason:** Without this, the first request to any endpoint would pay
+the full initialization cost — opening ChromaDB, loading the
+sentence-transformers model (~2s), and validating the OpenAI key — all
+inline with the user's first request. Warming everything at startup
+moves that cost to boot time, where it's expected.
+
+**Files:** `api/main.py` — `lifespan()`
+
+---
+
+## Decision 34 — two-mode request schemas (raw_text vs thread_id)
+
+**Date:** Phase 4 (API layer)
+
+**Decision:** `/analyze`, `/reply`, and `/ask` all accept an optional
+`raw_text` and an optional `thread_id` in the same request schema,
+choosing direct mode or retrieval mode based on which is present.
+
+**Reason:** This mirrors the two-mode methods already built into
+`analyzer.py` and `responder.py` in Phase 3 (Decision-equivalent design
+from that phase). The API layer stays a thin pass-through rather than
+introducing new branching logic — `routes.py` only decides which
+existing method to call.
+
+**Files:** `api/models.py`, `api/routes.py`
