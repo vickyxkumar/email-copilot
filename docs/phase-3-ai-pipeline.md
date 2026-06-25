@@ -269,3 +269,123 @@ GET  /health          → store.count() + model info
 
 The entire Phase 1-3 codebase stays unchanged.
 Phase 4 is a thin HTTP wrapper around what already works.
+
+
+---
+
+## Post-Phase 3 improvement — three-mechanism query router
+
+### The problem
+
+After integrating with real Gmail data, asking a broad question like
+"briefly explain the mail and the issue" returned "I could not find that
+information in this email thread" — even when the information was present.
+
+Root cause: broad summary questions embed close to *nothing* in the chunk
+vector space because they describe an action on the thread, not a fact
+within it. The original code used the question directly as the retrieval
+query, which scored poorly against every chunk and fell below the ranker's
+`min_score` threshold.
+
+A second problem also surfaced: "summarize message 4" would have been
+misrouted to the broad similarity path because it contains "summarize" — a
+broad-signal word — even though it is clearly a positional lookup.
+
+### The solution — three mechanisms, strict precedence
+
+A new file `ai/query_router.py` classifies every question before retrieval:
+
+```
+route_question(question) → RoutingDecision
+
+Mechanism B — DIRECT      checked first
+  "message 4"              → position lookup (no embedding)
+  "the last email"         → relative position lookup
+  "what did alice say"     → sender name lookup
+  "from bob@company.com"   → sender email lookup
+
+Mechanism C — RECONSTRUCT  checked second
+  "explain from the start" → full thread, all chunks in order
+  "messages 1 to 5"        → range slice, ordered
+
+Mechanism A — SIMILARITY   checked last (existing RAG path)
+  "what is the figure?"    → narrow: question as retrieval query
+  "briefly explain this"   → broad: fixed broad query string
+  "explain the issue date" → hybrid: treated as broad
+```
+
+### New file: ai/thread_fetcher.py
+
+Executes Mechanism B and C decisions using `get_thread_chunks()` directly —
+no embedding calls. Key behaviours:
+
+- Multi-chunk messages (one email split into chunks c000, c001) — all
+  chunks for the referenced email are returned together.
+- Multi-message senders — "what did bob say" returns chunks from every
+  email Bob sent across the thread.
+- Out-of-range — "message 99" on a 5-message thread returns a clean
+  `"this thread only has 5 messages"` answer, not a crash.
+- Range clamping — "messages 3 to 99" clamps to what actually exists.
+- 1-indexed translation — users say "message 4", internal position is 3.
+
+### Approach 4 fallback (Mechanism A safety net)
+
+If the similarity path returns empty results (all chunks scored below
+`min_score`), the responder automatically retries by fetching the full
+ordered thread — same as Mechanism C FULL. This guarantees the user
+never sees "I could not find that information" when the data exists.
+
+```
+SIMILARITY path → ranked.has_results == False
+        ↓
+ThreadFetcher.fetch(RECONSTRUCT FULL, thread_id)
+        ↓
+full thread context → model call → answer
+```
+
+### Updated responder.py
+
+`answer_question()` now has three branches:
+
+```python
+decision = route_question(question)
+
+if decision.mechanism in (DIRECT, RECONSTRUCT):
+    # ThreadFetcher — no embeddings
+    fetch   = thread_fetcher.fetch(decision, thread_id)
+    context = build_context_from_chunks(fetch.chunks)
+
+else:  # SIMILARITY
+    # existing retriever+ranker path
+    # wide retrieval for broad, narrow retrieval for narrow
+    raw    = retriever.retrieve_text(decision.retrieval_query, ...)
+    ranked = ranker.rank(raw)
+    # Approach 4: fallback if empty
+    if not ranked.has_results:
+        fetch   = thread_fetcher.fetch(RECONSTRUCT FULL, thread_id)
+        context = build_context_from_chunks(fetch.chunks)
+```
+
+Both paths converge on the same `answer_question_prompt()` and model call
+— the prompt template and AI layer are unchanged.
+
+### QAResult.routing_used
+
+`QAResult` now carries a `routing_used` string field showing which path
+was taken: `"direct"`, `"reconstruct"`, `"similarity_narrow"`,
+`"similarity_broad"`, `"similarity_hybrid"`. Useful for debugging and
+optionally surfaceable in the Chrome extension's developer mode.
+
+### Files changed
+
+```
+ai/query_router.py    REPLACED (broad/narrow-only → three-mechanism unified router)
+ai/thread_fetcher.py  NEW      (Mechanism B + C executor)
+ai/responder.py       UPDATED  (routing branch in answer_question())
+```
+
+### Tests
+
+17 existing `test_ai.py` tests continue to pass — `answer_from_text()` and
+all draft reply methods are unchanged. The new routing logic is verified by
+the 9-case routing test inside the router itself.
