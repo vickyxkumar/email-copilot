@@ -723,3 +723,119 @@ introducing new branching logic — `routes.py` only decides which
 existing method to call.
 
 **Files:** `api/models.py`, `api/routes.py`
+
+---
+
+## Decision 35 — three-mechanism query router replaces broad/narrow-only classifier
+
+**Date:** Post-Phase 3 improvement (RAG hardening)
+
+**Problem discovered:** Asking "briefly explain the mail and the issue"
+returned "I could not find that information in this email thread" because
+the question embeds far from any specific fact chunk — it describes an
+action on the thread, not a fact within it. The original broad/narrow
+classifier was also susceptible to false-positives: "summarize message 4"
+contains "summarize" (a broad signal) and would have been misrouted to
+broad similarity search instead of a direct positional lookup.
+
+**Decision:** Replace the broad/narrow-only classifier with a three-mechanism
+router (`ai/query_router.py`) that checks mechanisms in strict priority order:
+  1. RECONSTRUCT — "from the start", "walk me through", "messages 1 to 5"
+  2. DIRECT       — "message 4", "the last email", "what did alice say"
+  3. SIMILARITY   — everything else, then sub-classified broad/narrow/hybrid
+
+**Why priority order matters:** "summarize message 4" contains "summarize"
+(a broad signal). If SIMILARITY were checked first it would misfire. DIRECT
+must be checked before SIMILARITY, and RECONSTRUCT before both, so positional
+and structural intent is never overridden by topical similarity matching.
+
+**Files:** `ai/query_router.py` (new unified router)
+
+---
+
+## Decision 36 — ThreadFetcher executes Mechanisms B and C without embeddings
+
+**Date:** Post-Phase 3 improvement (RAG hardening)
+
+**Decision:** Introduce `ai/thread_fetcher.py` as a pure metadata-lookup
+executor for DIRECT and RECONSTRUCT decisions. It calls
+`ChromaStore.get_thread_chunks()` (which already returns position-sorted
+chunks from Phase 1) and filters by `email_position`, relative position,
+sender name/email, or a positional range — no embedding calls, no ranker.
+
+**Key behaviours verified:**
+- Multi-chunk messages: "the 3rd message" returns ALL chunks at position 2,
+  not just the first one.
+- Multi-message senders: "what did bob say" returns chunks from every email
+  Bob sent in the thread.
+- Out-of-range: "message 99" on a 4-message thread returns a clean,
+  honest "this thread only has 4 messages" answer — not a crash or silence.
+- Range clamping: "messages 3 to 99" clamps to what actually exists.
+- 1-indexed translation: user says "message 4", internal position is 3.
+
+**Files:** `ai/thread_fetcher.py` (new)
+
+---
+
+## Decision 37 — Approach 4 fallback: full thread fetch when similarity returns empty
+
+**Date:** Post-Phase 3 improvement (RAG hardening)
+
+**Decision:** After the SIMILARITY path runs, if `ranked.has_results` is
+False (all chunks scored below min_score threshold or top_k returned
+nothing), automatically retry by fetching the full thread in position order
+via ThreadFetcher — the same path as RECONSTRUCT FULL.
+
+**Alternatives considered:**
+- Return "I could not find that information": correct but unhelpful when
+  the information genuinely exists in the thread.
+- Lower min_score globally: would degrade precision for narrow questions.
+
+**Reason:** A broad question that genuinely has an answer should never
+return an empty non-answer. The fallback is triggered only when similarity
+already failed, so precision on narrow questions is completely unaffected.
+The cost is a slightly longer response time on fallback hits (one extra
+get_thread_chunks call), which is acceptable.
+
+**Files:** `ai/responder.py` — `_answer_via_similarity()`
+
+---
+
+## Decision 38 — routing_used field on QAResult for observability
+
+**Date:** Post-Phase 3 improvement (RAG hardening)
+
+**Decision:** Add a `routing_used` string field to `QAResult` that records
+which mechanism was actually used: "direct", "reconstruct",
+"similarity_narrow", "similarity_broad", "similarity_hybrid", "direct_text".
+
+**Reason:** Without this, there is no way to know after the fact why a
+particular question was answered the way it was. During development and
+debugging this is essential — "why did this question go through similarity
+when it should have been direct?" The field is also surfaced in the API
+response so the Chrome extension can optionally show it in developer mode.
+
+**Files:** `ai/responder.py` — `QAResult`, `_run_qa()`
+
+---
+
+## Decision 39 — prefill path in _run_qa() for out-of-range messages
+
+**Date:** Post-Phase 3 improvement (RAG hardening)
+
+**Decision:** When ThreadFetcher returns `ok=False` (e.g. "message 99
+doesn't exist"), `_run_qa()` accepts an optional `prefill` string. If
+set, the model is not called at all — the prefill string becomes the
+answer directly and `success=True` is returned.
+
+**Alternatives considered:**
+- Return success=False with the error message: misleading — the system
+  worked correctly, the request was simply out of range.
+- Call the model with an empty context: wastes an API call and produces
+  a hallucinated or confusing answer.
+
+**Reason:** "You asked for message 99, but this thread only has 4 messages"
+is a correct, complete, useful answer. It should be presented to the user
+as a successful response with a clear explanation, not as a pipeline error.
+
+**Files:** `ai/responder.py` — `_run_qa()`, `_answer_via_fetch()`
