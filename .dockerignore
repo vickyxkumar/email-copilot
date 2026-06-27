@@ -1,0 +1,44 @@
+# ── .dockerignore ─────────────────────────────────────────────────────
+# Files excluded from the Docker build context.
+# Smaller context = faster builds.
+
+# Secrets — never bake into image
+.env
+token.json
+credentials.json
+
+# Persistent data — lives on the Fly.io volume, not in the image
+storage/chroma_data/
+gmail_history.json
+
+# Python cache
+__pycache__/
+*.py[cod]
+*.pyo
+.pytest_cache/
+*.egg-info/
+dist/
+build/
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Development tools
+.git/
+.github/
+*.md
+docs/
+
+# Test fixtures with real data
+tests/fixtures/
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# IDE
+.vscode/
+.idea/
+*.swp
