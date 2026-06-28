@@ -1,0 +1,72 @@
+# ── fly.toml ──────────────────────────────────────────────────────────
+# Fly.io application configuration.
+# Deploy with: fly deploy
+#
+# FIRST TIME SETUP:
+#   1. Install flyctl:    https://fly.io/docs/hands-on/install-flyctl/
+#   2. Login:             fly auth login
+#   3. Create app:        fly apps create email-copilot
+#   4. Create volume:     fly volumes create email_copilot_data \
+#                           --size 3 \
+#                           --region nrt \
+#                         (nrt = Tokyo — closest to your location)
+#   5. Set secrets:       fly secrets set \
+#                           OPENAI_API_KEY=sk-... \
+#                           WEBHOOK_VERIFY_TOKEN=your-secret \
+#                           PUBSUB_PROJECT_ID=your-project-id \
+#                           PUBSUB_TOPIC_NAME=gmail-notifications \
+#                           GOOGLE_TOKEN_B64=$(base64 -w 0 token.json)
+#   6. First deploy:      fly deploy
+# ──────────────────────────────────────────────────────────────────────
+
+app = "email-copilot"
+primary_region = "nrt"       # Tokyo — change to your nearest region
+                             # Full list: fly platform regions
+
+[build]
+  # Fly.io builds from your Dockerfile automatically
+  dockerfile = "Dockerfile"
+
+[env]
+  # Non-secret environment variables.
+  # Secrets (API keys, tokens) go in: fly secrets set KEY=value
+  # These override the Dockerfile ENV defaults.
+  CHROMA_DB_PATH       = "/data/chroma_data"
+  GMAIL_HISTORY_FILE   = "/data/gmail_history.json"
+  GOOGLE_TOKEN_FILE    = "/data/token.json"
+  GOOGLE_CREDENTIALS_FILE = "/data/credentials.json"
+  GMAIL_USER_ID        = "me"
+  AUTO_START_WATCH     = "true"
+  PYTHONUNBUFFERED     = "1"
+
+[http_service]
+  internal_port       = 8000
+  force_https         = true      # Fly.io handles TLS termination
+  auto_stop_machines  = false     # CRITICAL: never sleep — Gmail webhook needs always-on
+  auto_start_machines = true
+  min_machines_running = 1        # always keep at least 1 machine running
+
+  [http_service.concurrency]
+    type       = "requests"
+    hard_limit = 25               # ChromaDB is single-worker so keep this low
+    soft_limit = 20
+
+[[vm]]
+  memory = "1gb"     # sentence-transformers needs ~600MB RAM
+  cpus   = 1
+
+# ── Persistent volume ─────────────────────────────────────────────────
+# Mounts the Fly.io volume at /data so ChromaDB, gmail_history.json,
+# and token.json all survive container restarts and deployments.
+#
+# Create the volume ONCE before first deploy:
+#   fly volumes create email_copilot_data --size 3 --region nrt
+[[mounts]]
+  source      = "email_copilot_data"   # volume name from fly volumes create
+  destination = "/data"                # mount point inside container
+
+# ── Health checks ─────────────────────────────────────────────────────
+[[services.tcp_checks]]
+  interval    = "15s"
+  timeout     = "2s"
+  grace_period = "60s"   # give the app time to start before checking
