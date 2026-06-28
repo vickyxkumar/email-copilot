@@ -839,3 +839,121 @@ is a correct, complete, useful answer. It should be presented to the user
 as a successful response with a clear explanation, not as a pipeline error.
 
 **Files:** `ai/responder.py` — `_run_qa()`, `_answer_via_fetch()`
+
+---
+ 
+## Decision 40 — Fly.io over Hugging Face / Railway / Heroku
+ 
+**Date:** Phase 5 (CI/CD and deployment)
+ 
+**Decision:** Deploy to Fly.io with a persistent volume at /data.
+ 
+**Alternatives considered:**
+- Hugging Face Spaces: rejected — free tier sleeps after inactivity.
+  A sleeping server misses Pub/Sub webhook deliveries, breaking the
+  core Gmail ingestion feature silently.
+- Railway: good option but Fly.io free tier stays awake without
+  configuration and has better volume support.
+- Heroku: paid-only for always-on dynos, no persistent filesystem.
+**Reason:** `auto_stop_machines = false` in fly.toml guarantees the
+server never sleeps. Native volume support solves the persistence
+problem with one config line. Tokyo (nrt) region minimises latency.
+ 
+**Files:** `fly.toml`
+ 
+---
+ 
+## Decision 41 — persistent volume for ChromaDB, gmail_history, token.json
+ 
+**Date:** Phase 5 (CI/CD and deployment)
+ 
+**Decision:** Mount a Fly.io persistent volume at /data and point all
+three stateful files there via environment variables:
+  CHROMA_DB_PATH       = /data/chroma_data
+  GMAIL_HISTORY_FILE   = /data/gmail_history.json
+  GOOGLE_TOKEN_FILE    = /data/token.json
+ 
+**Alternatives considered:**
+- External ChromaDB (Pinecone): correct long-term plan but premature
+  for single-user deployment. Planned for Phase 6 (multi-user).
+- Rebuild data after each deploy: means every deployment loses all
+  ingested email chunks — unacceptable for a useful product.
+**Reason:** All three files already read their paths from environment
+variables (set during Phase 1-4). Zero code changes needed. The volume
+survives container restarts and deployments.
+ 
+**Files:** `fly.toml`, `Dockerfile`
+ 
+---
+ 
+## Decision 42 — file secrets via base64 environment variables
+ 
+**Date:** Phase 5 (CI/CD and deployment)
+ 
+**Decision:** Store token.json and credentials.json as base64-encoded
+Fly.io secrets (GOOGLE_TOKEN_B64, GOOGLE_CREDS_B64). startup.sh decodes
+them to files on the persistent volume at container start.
+ 
+**Alternatives considered:**
+- Bake into Docker image: critical security risk — anyone with image
+  access has your Gmail OAuth tokens.
+- Store as plain env vars: not possible — they are JSON files containing
+  newlines and special characters.
+- Manual copy to volume via fly ssh: fragile — breaks on every new
+  volume or machine replacement.
+**Reason:** Base64 encoding is the standard 12-factor approach for
+file-based secrets. The decode happens at startup before the app runs,
+so all downstream code sees a normal file path with no changes needed.
+ 
+**Files:** `startup.sh`
+ 
+---
+ 
+## Decision 43 — multi-stage Dockerfile
+ 
+**Date:** Phase 5 (CI/CD and deployment)
+ 
+**Decision:** Two-stage build: Stage 1 installs all dependencies
+(including sentence-transformers + PyTorch, ~800MB) into /opt/venv
+using build tools. Stage 2 copies only /opt/venv into a clean
+python:3.13-slim image — no gcc, no pip, no build artifacts.
+ 
+**Reason:** Smaller runtime image = faster deploys, smaller attack
+surface, less RAM used by the container at runtime. Build tools that
+are only needed during pip install have no reason to be in production.
+ 
+**Files:** `Dockerfile`
+ 
+---
+ 
+## Decision 44 — --remote-only for Fly.io deploys in CD
+ 
+**Date:** Phase 5 (CI/CD and deployment)
+ 
+**Decision:** Use `flyctl deploy --remote-only` in the CD pipeline
+rather than building locally in the GitHub Actions runner.
+ 
+**Reason:** sentence-transformers + PyTorch produces a ~1.5GB
+uncompressed image. GitHub Actions free runners have 7GB RAM —
+sufficient but slow for a large image build. Remote builds run on
+Fly.io's own build infrastructure which is optimised for this and
+keeps build cache between deploys, making subsequent deploys faster.
+ 
+**Files:** `.github/workflows/cd.yml`
+ 
+---
+ 
+## Decision 45 — test_ai excluded from CI
+ 
+**Date:** Phase 5 (CI/CD and deployment)
+ 
+**Decision:** `test_ai.py` is NOT run in the CI pipeline. Only
+test_ingestion, test_retrieval, and router classification tests run
+on every push.
+ 
+**Reason:** test_ai makes real OpenAI API calls — it costs money,
+requires network access, and is non-deterministic (model wording
+varies between runs). CI should be fast, free, and deterministic.
+test_ai is run manually before any release: `python -m tests.test_ai`.
+ 
+**Files:** `.github/workflows/ci.yml`
