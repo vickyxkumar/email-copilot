@@ -20,7 +20,8 @@ name: CI
 
 on:
   push:
-    branches: ["main", "**"]
+    branches-ignore:
+      - docs/**
     paths-ignore:
       - 'docs/**'
       - '.gitignore'
