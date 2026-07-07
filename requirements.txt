@@ -11,3 +11,6 @@ google-api-python-client
 sqlalchemy[asyncio]
 asyncpg
 psycopg2-binary
+starlette[full]
+itsdangerous
+python-multipart
