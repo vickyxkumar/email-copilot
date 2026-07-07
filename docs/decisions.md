@@ -957,3 +957,162 @@ varies between runs). CI should be fast, free, and deterministic.
 test_ai is run manually before any release: `python -m tests.test_ai`.
  
 **Files:** `.github/workflows/ci.yml`
+
+---
+ 
+## Decision 46 — PostgreSQL on Neon over SQLite
+ 
+**Date:** Phase 6 (multi-user)
+ 
+**Decision:** Use Neon serverless PostgreSQL for the user database
+instead of SQLite on the persistent volume.
+ 
+**Alternatives considered:**
+- SQLite on Fly.io volume: zero setup, good up to ~100 users, but
+  no concurrent writes, no hosted dashboard, harder to inspect in
+  production.
+**Reason:** Neon's free tier gives a hosted PostgreSQL with a web
+dashboard, connection string ready in 2 minutes, and scales to zero
+when idle (no charges). SQLAlchemy abstracts the difference so the
+ORM code works identically against both.
+ 
+**Files:** `db/database.py`, `db/models.py`
+ 
+---
+ 
+## Decision 47 — NullPool for Neon serverless connection
+ 
+**Date:** Phase 6 (multi-user)
+ 
+**Decision:** Use SQLAlchemy's `NullPool` — creates a fresh connection
+per request and closes it immediately, no persistent pool.
+ 
+**Reason:** Neon is serverless — the compute pauses between uses. A
+standard connection pool holds connections open permanently and silently
+breaks when Neon's compute wakes from a cold start. NullPool matches
+how serverless databases are designed to be used.
+ 
+**Files:** `db/database.py` — `_build_engine()`
+ 
+---
+ 
+## Decision 48 — Strip sslmode from asyncpg URL
+ 
+**Date:** Phase 6 (multi-user) — bug fix during testing
+ 
+**Problem:** asyncpg raises `connect() got an unexpected keyword
+argument 'sslmode'` when `sslmode=require` is present in the URL.
+ 
+**Fix:** Strip `sslmode=...` from the URL entirely and pass
+`ssl=True` via `connect_args` instead. asyncpg accepts `ssl=True`
+but not the URL parameter form.
+ 
+**Files:** `db/database.py` — `_make_async_url()`
+ 
+---
+ 
+## Decision 49 — per-user ChromaDB collections
+ 
+**Date:** Phase 6 (multi-user)
+ 
+**Decision:** Each user gets their own ChromaDB collection named
+`email_chunks_{user_id_no_dashes}` rather than sharing one collection.
+ 
+**Alternatives considered:**
+- Shared collection with user_id metadata filter: requires a WHERE
+  clause on every query, and a bug that omits the filter would expose
+  all users' emails to each other.
+**Reason:** Collection-level isolation is a hard boundary — no filter
+logic, no cross-user leakage possible. The `collection_name` property
+on the `User` model makes this automatic.
+ 
+**Files:** `db/models.py` — `User.collection_name`
+ 
+---
+ 
+## Decision 50 — Gmail OAuth as the only auth method (no passwords)
+ 
+**Date:** Phase 6 (multi-user)
+ 
+**Decision:** Users authenticate exclusively via Google OAuth.
+No password storage, no password reset flow.
+ 
+**Reason:** The system already needs Gmail OAuth to access the user's
+inbox. Using the same flow for identity means one approval covers both
+authentication and Gmail access. No password means no password breach
+risk, no reset emails, and no credential management.
+ 
+**Files:** `auth/oauth_flow.py`
+ 
+---
+ 
+## Decision 51 — Session token over JWT
+ 
+**Date:** Phase 6 (multi-user)
+ 
+**Decision:** Issue opaque session tokens (random 256-bit strings)
+stored in the `sessions` table rather than self-contained JWTs.
+ 
+**Alternatives considered:**
+- JWT: self-contained, no database lookup needed. But cannot be
+  revoked without a blocklist. If a token leaks, it's valid until
+  expiry with no way to invalidate it.
+**Reason:** Opaque tokens can be revoked instantly by setting
+`is_active=False`. The database lookup on every request is one indexed
+query — negligible overhead. Security tradeoff strongly favours
+revocable tokens for an email system.
+ 
+**Files:** `db/models.py` — `Session`, `db/user_store.py` — `create_session()`
+ 
+---
+ 
+## Decision 52 — Depends() over BaseHTTPMiddleware for auth
+ 
+**Date:** Phase 6 (multi-user)
+ 
+**Decision:** Authentication uses FastAPI's `Depends(get_current_user)`
+on a per-route basis rather than a global `BaseHTTPMiddleware`.
+ 
+**Reason:** `BaseHTTPMiddleware` runs on every request including
+`/auth/callback`, `/health`, and `/gmail/webhook` which each have
+their own auth logic. `Depends()` is opt-in — only protected routes
+pay the auth cost. This is the standard FastAPI pattern for
+mixed-auth APIs.
+ 
+**Files:** `auth/middleware.py`
+ 
+---
+ 
+## Decision 53 — PKCE required for Web Application OAuth client
+ 
+**Date:** Phase 6 (multi-user) — bug fix during testing
+ 
+**Problem:** "Missing code verifier" error from Google after switching
+from Desktop app client to Web application client. Google enables
+PKCE by default on newer Web application clients.
+ 
+**Fix:** Set `flow.code_challenge_method = "S256"` on the Flow object.
+Store `flow.code_verifier` in the server-side session during `/auth/login`
+and send it back during token exchange in `/auth/callback`.
+ 
+**Files:** `auth/oauth_flow.py` — `_build_flow()`, `login()`, `callback()`
+ 
+---
+ 
+## Decision 54 — Return JSON from callback instead of URL fragment redirect
+ 
+**Date:** Phase 6 (multi-user) — bug fix during testing
+ 
+**Problem:** Redirecting to `/docs#token=...` produced a malformed URL
+(`/docs#/token%3D...`) because Swagger UI internally redirects `/docs`
+to `/docs/` and the `=` sign in the fragment got URL-encoded.
+ 
+**Fix:** Return a JSON response directly from the callback with the
+session token instead of a redirect with a URL fragment.
+ 
+**Reason:** The URL fragment pattern (`#token=`) is a browser-only
+technique. For the Chrome extension, receiving a clean JSON response
+is simpler. For a web app, a proper OAuth library would handle the
+redirect. Returning JSON is the cleanest approach for an API backend.
+ 
+**Files:** `auth/oauth_flow.py` — `callback()`
