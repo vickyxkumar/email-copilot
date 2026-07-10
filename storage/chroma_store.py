@@ -47,7 +47,7 @@ class ChromaStore(VectorStore):
     # One collection is enough for v1 — thread_id in metadata separates threads.
     COLLECTION_NAME = "email_chunks"
 
-    def __init__(self, persist_directory: str = "storage/chroma_data"):
+    def __init__(self, persist_directory: str = "storage/chroma_data", collection_name: str | None = None):
         """
         Create or open a ChromaDB database at persist_directory.
 
@@ -57,6 +57,9 @@ class ChromaStore(VectorStore):
             Folder path where ChromaDB saves its files.
             Created automatically if it does not exist.
             Default: "storage/chroma_data"  (inside your project folder)
+        collection_name : str
+            Every time collection name is passed.
+            Email chunk is store per user in user's collection dedicated to all user
 
         What happens here
         -----------------
@@ -75,8 +78,9 @@ class ChromaStore(VectorStore):
         # embeddings because it measures the angle between vectors, not the
         # raw distance — so two sentences about the same topic score high
         # even if one is longer than the other.
+        name = collection_name or self.COLLECTION_NAME
         self._collection = self._client.get_or_create_collection(
-            name=self.COLLECTION_NAME,
+            name=name,
             metadata={"hnsw:space": "cosine"},
         )
 
