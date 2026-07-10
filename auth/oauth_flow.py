@@ -383,12 +383,33 @@ async def callback(
     # ── Issue session token ───────────────────────────────────────────
     session = await create_session(db, user.id)
 
-    # ── Redirect with session token ───────────────────────────────────
-    # Token is in the URL fragment so it never appears in server logs.
-    # The client (extension / web app) reads it from window.location.hash
-    # and stores it securely for subsequent API calls.
-    redirect_url = f"{next_url}#token={session.token}"
-    return RedirectResponse(url=redirect_url, status_code=302)
+    # Return JSON with the token — extension reads this directly
+    response = JSONResponse({
+        "status"      : "success",
+        "access_token": session.token,
+        "token_type"  : "bearer",
+        "user_id"     : user.id,
+        "email"       : user.email,
+        "name"        : user.name,
+        "picture_url" : user.picture_url or "",
+    })
+
+    # Also set it as a cookie so the browser has it too
+    # SameSite=None + Secure=False for localhost dev
+    # SameSite=None + Secure=True for production (Fly.io)
+    is_production = os.getenv("ENVIRONMENT", "development") == "production"
+
+    response.set_cookie(
+        key      = "access_token",
+        value    = session.token,
+        max_age  = 60 * 60 * 24 * 30,   # 30 days — matches session TTL
+        httponly = False,                  # extension JS needs to read it
+        secure   = is_production,          # True on Fly.io, False on localhost
+        samesite = "lax",                  # allows cross-site in extension context
+    )
+
+    return response
+
 
 
 @router.post("/logout")
