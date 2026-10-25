@@ -839,3 +839,280 @@ is a correct, complete, useful answer. It should be presented to the user
 as a successful response with a clear explanation, not as a pipeline error.
 
 **Files:** `ai/responder.py` — `_run_qa()`, `_answer_via_fetch()`
+
+---
+ 
+## Decision 40 — Fly.io over Hugging Face / Railway / Heroku
+ 
+**Date:** Phase 5 (CI/CD and deployment)
+ 
+**Decision:** Deploy to Fly.io with a persistent volume at /data.
+ 
+**Alternatives considered:**
+- Hugging Face Spaces: rejected — free tier sleeps after inactivity.
+  A sleeping server misses Pub/Sub webhook deliveries, breaking the
+  core Gmail ingestion feature silently.
+- Railway: good option but Fly.io free tier stays awake without
+  configuration and has better volume support.
+- Heroku: paid-only for always-on dynos, no persistent filesystem.
+**Reason:** `auto_stop_machines = false` in fly.toml guarantees the
+server never sleeps. Native volume support solves the persistence
+problem with one config line. Tokyo (nrt) region minimises latency.
+ 
+**Files:** `fly.toml`
+ 
+---
+ 
+## Decision 41 — persistent volume for ChromaDB, gmail_history, token.json
+ 
+**Date:** Phase 5 (CI/CD and deployment)
+ 
+**Decision:** Mount a Fly.io persistent volume at /data and point all
+three stateful files there via environment variables:
+  CHROMA_DB_PATH       = /data/chroma_data
+  GMAIL_HISTORY_FILE   = /data/gmail_history.json
+  GOOGLE_TOKEN_FILE    = /data/token.json
+ 
+**Alternatives considered:**
+- External ChromaDB (Pinecone): correct long-term plan but premature
+  for single-user deployment. Planned for Phase 6 (multi-user).
+- Rebuild data after each deploy: means every deployment loses all
+  ingested email chunks — unacceptable for a useful product.
+**Reason:** All three files already read their paths from environment
+variables (set during Phase 1-4). Zero code changes needed. The volume
+survives container restarts and deployments.
+ 
+**Files:** `fly.toml`, `Dockerfile`
+ 
+---
+ 
+## Decision 42 — file secrets via base64 environment variables
+ 
+**Date:** Phase 5 (CI/CD and deployment)
+ 
+**Decision:** Store token.json and credentials.json as base64-encoded
+Fly.io secrets (GOOGLE_TOKEN_B64, GOOGLE_CREDS_B64). startup.sh decodes
+them to files on the persistent volume at container start.
+ 
+**Alternatives considered:**
+- Bake into Docker image: critical security risk — anyone with image
+  access has your Gmail OAuth tokens.
+- Store as plain env vars: not possible — they are JSON files containing
+  newlines and special characters.
+- Manual copy to volume via fly ssh: fragile — breaks on every new
+  volume or machine replacement.
+**Reason:** Base64 encoding is the standard 12-factor approach for
+file-based secrets. The decode happens at startup before the app runs,
+so all downstream code sees a normal file path with no changes needed.
+ 
+**Files:** `startup.sh`
+ 
+---
+ 
+## Decision 43 — multi-stage Dockerfile
+ 
+**Date:** Phase 5 (CI/CD and deployment)
+ 
+**Decision:** Two-stage build: Stage 1 installs all dependencies
+(including sentence-transformers + PyTorch, ~800MB) into /opt/venv
+using build tools. Stage 2 copies only /opt/venv into a clean
+python:3.13-slim image — no gcc, no pip, no build artifacts.
+ 
+**Reason:** Smaller runtime image = faster deploys, smaller attack
+surface, less RAM used by the container at runtime. Build tools that
+are only needed during pip install have no reason to be in production.
+ 
+**Files:** `Dockerfile`
+ 
+---
+ 
+## Decision 44 — --remote-only for Fly.io deploys in CD
+ 
+**Date:** Phase 5 (CI/CD and deployment)
+ 
+**Decision:** Use `flyctl deploy --remote-only` in the CD pipeline
+rather than building locally in the GitHub Actions runner.
+ 
+**Reason:** sentence-transformers + PyTorch produces a ~1.5GB
+uncompressed image. GitHub Actions free runners have 7GB RAM —
+sufficient but slow for a large image build. Remote builds run on
+Fly.io's own build infrastructure which is optimised for this and
+keeps build cache between deploys, making subsequent deploys faster.
+ 
+**Files:** `.github/workflows/cd.yml`
+ 
+---
+ 
+## Decision 45 — test_ai excluded from CI
+ 
+**Date:** Phase 5 (CI/CD and deployment)
+ 
+**Decision:** `test_ai.py` is NOT run in the CI pipeline. Only
+test_ingestion, test_retrieval, and router classification tests run
+on every push.
+ 
+**Reason:** test_ai makes real OpenAI API calls — it costs money,
+requires network access, and is non-deterministic (model wording
+varies between runs). CI should be fast, free, and deterministic.
+test_ai is run manually before any release: `python -m tests.test_ai`.
+ 
+**Files:** `.github/workflows/ci.yml`
+
+---
+ 
+## Decision 46 — PostgreSQL on Neon over SQLite
+ 
+**Date:** Phase 6 (multi-user)
+ 
+**Decision:** Use Neon serverless PostgreSQL for the user database
+instead of SQLite on the persistent volume.
+ 
+**Alternatives considered:**
+- SQLite on Fly.io volume: zero setup, good up to ~100 users, but
+  no concurrent writes, no hosted dashboard, harder to inspect in
+  production.
+**Reason:** Neon's free tier gives a hosted PostgreSQL with a web
+dashboard, connection string ready in 2 minutes, and scales to zero
+when idle (no charges). SQLAlchemy abstracts the difference so the
+ORM code works identically against both.
+ 
+**Files:** `db/database.py`, `db/models.py`
+ 
+---
+ 
+## Decision 47 — NullPool for Neon serverless connection
+ 
+**Date:** Phase 6 (multi-user)
+ 
+**Decision:** Use SQLAlchemy's `NullPool` — creates a fresh connection
+per request and closes it immediately, no persistent pool.
+ 
+**Reason:** Neon is serverless — the compute pauses between uses. A
+standard connection pool holds connections open permanently and silently
+breaks when Neon's compute wakes from a cold start. NullPool matches
+how serverless databases are designed to be used.
+ 
+**Files:** `db/database.py` — `_build_engine()`
+ 
+---
+ 
+## Decision 48 — Strip sslmode from asyncpg URL
+ 
+**Date:** Phase 6 (multi-user) — bug fix during testing
+ 
+**Problem:** asyncpg raises `connect() got an unexpected keyword
+argument 'sslmode'` when `sslmode=require` is present in the URL.
+ 
+**Fix:** Strip `sslmode=...` from the URL entirely and pass
+`ssl=True` via `connect_args` instead. asyncpg accepts `ssl=True`
+but not the URL parameter form.
+ 
+**Files:** `db/database.py` — `_make_async_url()`
+ 
+---
+ 
+## Decision 49 — per-user ChromaDB collections
+ 
+**Date:** Phase 6 (multi-user)
+ 
+**Decision:** Each user gets their own ChromaDB collection named
+`email_chunks_{user_id_no_dashes}` rather than sharing one collection.
+ 
+**Alternatives considered:**
+- Shared collection with user_id metadata filter: requires a WHERE
+  clause on every query, and a bug that omits the filter would expose
+  all users' emails to each other.
+**Reason:** Collection-level isolation is a hard boundary — no filter
+logic, no cross-user leakage possible. The `collection_name` property
+on the `User` model makes this automatic.
+ 
+**Files:** `db/models.py` — `User.collection_name`
+ 
+---
+ 
+## Decision 50 — Gmail OAuth as the only auth method (no passwords)
+ 
+**Date:** Phase 6 (multi-user)
+ 
+**Decision:** Users authenticate exclusively via Google OAuth.
+No password storage, no password reset flow.
+ 
+**Reason:** The system already needs Gmail OAuth to access the user's
+inbox. Using the same flow for identity means one approval covers both
+authentication and Gmail access. No password means no password breach
+risk, no reset emails, and no credential management.
+ 
+**Files:** `auth/oauth_flow.py`
+ 
+---
+ 
+## Decision 51 — Session token over JWT
+ 
+**Date:** Phase 6 (multi-user)
+ 
+**Decision:** Issue opaque session tokens (random 256-bit strings)
+stored in the `sessions` table rather than self-contained JWTs.
+ 
+**Alternatives considered:**
+- JWT: self-contained, no database lookup needed. But cannot be
+  revoked without a blocklist. If a token leaks, it's valid until
+  expiry with no way to invalidate it.
+**Reason:** Opaque tokens can be revoked instantly by setting
+`is_active=False`. The database lookup on every request is one indexed
+query — negligible overhead. Security tradeoff strongly favours
+revocable tokens for an email system.
+ 
+**Files:** `db/models.py` — `Session`, `db/user_store.py` — `create_session()`
+ 
+---
+ 
+## Decision 52 — Depends() over BaseHTTPMiddleware for auth
+ 
+**Date:** Phase 6 (multi-user)
+ 
+**Decision:** Authentication uses FastAPI's `Depends(get_current_user)`
+on a per-route basis rather than a global `BaseHTTPMiddleware`.
+ 
+**Reason:** `BaseHTTPMiddleware` runs on every request including
+`/auth/callback`, `/health`, and `/gmail/webhook` which each have
+their own auth logic. `Depends()` is opt-in — only protected routes
+pay the auth cost. This is the standard FastAPI pattern for
+mixed-auth APIs.
+ 
+**Files:** `auth/middleware.py`
+ 
+---
+ 
+## Decision 53 — PKCE required for Web Application OAuth client
+ 
+**Date:** Phase 6 (multi-user) — bug fix during testing
+ 
+**Problem:** "Missing code verifier" error from Google after switching
+from Desktop app client to Web application client. Google enables
+PKCE by default on newer Web application clients.
+ 
+**Fix:** Set `flow.code_challenge_method = "S256"` on the Flow object.
+Store `flow.code_verifier` in the server-side session during `/auth/login`
+and send it back during token exchange in `/auth/callback`.
+ 
+**Files:** `auth/oauth_flow.py` — `_build_flow()`, `login()`, `callback()`
+ 
+---
+ 
+## Decision 54 — Return JSON from callback instead of URL fragment redirect
+ 
+**Date:** Phase 6 (multi-user) — bug fix during testing
+ 
+**Problem:** Redirecting to `/docs#token=...` produced a malformed URL
+(`/docs#/token%3D...`) because Swagger UI internally redirects `/docs`
+to `/docs/` and the `=` sign in the fragment got URL-encoded.
+ 
+**Fix:** Return a JSON response directly from the callback with the
+session token instead of a redirect with a URL fragment.
+ 
+**Reason:** The URL fragment pattern (`#token=`) is a browser-only
+technique. For the Chrome extension, receiving a clean JSON response
+is simpler. For a web app, a proper OAuth library would handle the
+redirect. Returning JSON is the cleanest approach for an API backend.
+ 
+**Files:** `auth/oauth_flow.py` — `callback()`
